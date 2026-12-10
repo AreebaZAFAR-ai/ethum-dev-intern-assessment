@@ -10,7 +10,11 @@ the rejected requests.
 - **Part B:** `rejected_per_client(requests, N, W)` takes `[clientId, timestamp]` pairs and applies the
   same limit to each client separately.
 
-Both functions expect their input sorted by timestamp, as the task states.
+**Input order:** Part A's timestamps are guaranteed sorted in non-decreasing order by the task.
+Part B's wording doesn't repeat this, so `rejected_per_client` **assumes** each client's
+timestamps arrive in non-decreasing order (true whenever the whole list is in time order, as in the
+official example). If a client's requests arrived out of order, results could be wrong, because an
+entry removed as expired could still be needed for an earlier timestamp that comes later.
 
 ## Run the tests
 
@@ -52,7 +56,6 @@ the oldest entry is just `head++`. The live part of the queue is `accepted.lengt
 
 ## Across multiple servers
 
-Keep the rate-limit state in a shared store such as Redis, with one key per client (e.g. a sorted set
-of accepted timestamps), instead of in each server's memory. Each check is done as one atomic
-operation (e.g. a Lua script that removes expired entries, counts, and adds the request only if under `N`),
-so concurrent requests on different servers can't both see a free slot and together exceed the limit.
+Keep the rate-limit state in a shared store such as Redis, with one key per client (e.g. a sorted set of accepted timestamps), instead of in each server's memory.
+Each check runs as one atomic operation, e.g. a Lua script that removes expired entries, counts, and adds the request only if under `N`.
+Because the script is atomic, concurrent requests on different servers can't both see a free slot and together exceed the limit.
