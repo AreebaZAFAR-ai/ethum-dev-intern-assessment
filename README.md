@@ -17,3 +17,14 @@ along the successors, and if the walk doesn't reach every letter, return `IMPOSS
 
 **Complexity:** O(n) time for n rules. Each rule is handled once in constant time, and the walk
 visits at most 26 letters.
+
+## Task 2
+
+API rate limiter (overall and per client), written in JavaScript. Details are in
+[task2/README.md](task2/README.md).
+
+**Run the tests** (Node.js 18+, no dependencies), from the repository root:
+
+```
+node --test task2/test.js
+```
