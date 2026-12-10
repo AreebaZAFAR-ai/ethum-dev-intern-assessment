@@ -72,3 +72,73 @@ memory, so either (a) sort by email externally (sort chunks, write sorted runs t
 the runs) so duplicates sit next to each other and can be merged one group at a time, or (b) load
 rows into SQLite/DuckDB and deduplicate with SQL. To go faster, partition rows by a hash of the
 email so each worker handles its own emails in parallel.
+
+## Task 4
+
+Event intake service: Node.js 18+, Express and SQLite (`better-sqlite3`). It accepts events,
+stores each id only once, and forwards events in the background to
+`https://httpbin.org/status/200,500,503` with retries.
+
+**Install and run:**
+
+```
+cd task4
+npm install
+npm start
+```
+
+It listens on `http://localhost:3000`. Optional settings go in `task4/.env` (see `.env.example`):
+`PORT`, `DB_PATH`, `FORWARD_URL`, `MAX_ATTEMPTS`, `BASE_DELAY_MS`.
+
+**Try it (curl):**
+
+```
+curl -X POST http://localhost:3000/events -H "Content-Type: application/json" -d "{\"id\":\"evt_123\",\"type\":\"lead.created\",\"payload\":{\"name\":\"Ada\"}}"
+# send the same request again -> 200 with "duplicate": true
+curl http://localhost:3000/events/evt_123
+curl http://localhost:3000/stats
+```
+
+**Try it (PowerShell):**
+
+```
+$body = '{"id":"evt_123","type":"lead.created","payload":{"name":"Ada"}}'
+Invoke-RestMethod -Method Post -Uri http://localhost:3000/events -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri http://localhost:3000/events -ContentType "application/json" -Body $body   # duplicate
+Invoke-RestMethod http://localhost:3000/events/evt_123
+Invoke-RestMethod http://localhost:3000/stats
+```
+
+**Run the tests:**
+
+```
+cd task4
+npm test
+```
+
+The tests use a fake `forward` function and a controllable clock, so they never call the network or wait.
+
+**Design notes:**
+
+- **The database is the queue.** Each event is a row in SQLite. A background worker checks every 500 ms
+  (and immediately after a new event arrives) for `pending` rows whose `next_attempt_at` has passed.
+  POST only inserts the row and returns, so it never waits for forwarding.
+- **Atomic idempotency.** POST runs one `INSERT ... ON CONFLICT(id) DO NOTHING`. The PRIMARY KEY
+  guarantees only one insert per id, even for simultaneous identical requests. `changes === 0` means it
+  was a duplicate (200), `changes === 1` means it was new (201).
+- **Retries with exponential backoff and full jitter.** After failed attempt n, the next try waits a random
+  time between 0 and `min(BASE_DELAY_MS × 2^(n-1), 30 s)`. After 5 failed attempts the event is marked
+  `failed`. The attempt count and last error are saved after every attempt in a single UPDATE.
+- **Restart safety.** All state is stored in SQLite, so after a restart the worker simply finds the
+  `pending` rows again (including ones in the middle of retrying) and continues. On Ctrl+C the server stops
+  accepting requests and lets attempts in progress save their result before closing the database.
+
+**3 things to change before production:**
+
+1. **A real queue for multiple workers.** Use Redis/BullMQ or SQS, or Postgres with row locking
+   (`SELECT ... FOR UPDATE SKIP LOCKED`). Then several workers or service instances can run without sending the
+   same event twice. The in-memory in-flight set only protects a single process.
+2. **Security.** Verify webhook signatures (HMAC), require authentication, add rate limiting, and set an
+   explicit request body size limit.
+3. **Observability.** Use structured logs, metrics (queue depth, delivery latency, failure rate) and alerting.
+   Add a dead-letter queue for failed events, with a manual replay endpoint.
