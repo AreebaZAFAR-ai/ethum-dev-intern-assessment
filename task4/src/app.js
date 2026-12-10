@@ -1,7 +1,7 @@
 // HTTP routes. createApp builds the Express app but does not listen, so tests
 // can start it on a random port and server.js can start it on PORT.
 const express = require("express");
-const { insertEvent, getEvent } = require("./db");
+const { insertEvent, getEvent, countByStatus } = require("./db");
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,6 +50,28 @@ function createApp({ db, onEventAccepted = () => {} }) {
     // Already stored: report it as a duplicate with its current status.
     const existing = getEvent(db, id);
     return res.status(200).json({ id, duplicate: true, status: existing.status });
+  });
+
+  app.get("/stats", (req, res) => {
+    res.json(countByStatus(db));
+  });
+
+  app.get("/events/:id", (req, res) => {
+    const event = getEvent(db, req.params.id);
+    if (!event) {
+      return res.status(404).json({ error: "event not found" });
+    }
+    return res.json({
+      id: event.id,
+      type: event.type,
+      payload: JSON.parse(event.payload), // stored as a JSON string
+      status: event.status,
+      attempts: event.attempts,
+      last_error: event.last_error,
+      // Stored as ms since epoch; returned as readable ISO 8601 strings.
+      created_at: new Date(event.created_at).toISOString(),
+      updated_at: new Date(event.updated_at).toISOString(),
+    });
   });
 
   // Error handler (four arguments). Without it, malformed JSON would get
