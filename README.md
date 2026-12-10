@@ -49,9 +49,15 @@ python -m unittest discover task3 -v
 
 **Design:** one streaming pass over the rows (O(n) time). Each row is trimmed, normalized and
 validated in the order missing_email → invalid_email → invalid_date, where the first failure wins.
-Valid rows go into a dict keyed by email, so memory is O(unique valid emails). A duplicate email is
-merged: the row with the later `updated_at` wins field by field, and its empty fields are filled from
-the other row (equal dates: the later row in the file wins). That gives the same result in any order.
+Valid rows go into a dict keyed by email. Duplicate emails are merged field by field: each field
+takes its value from the most recent row (latest `updated_at`) where that field isn't empty, so an
+empty field in a newer row is filled from an older one. Each merged field remembers which row's date
+it came from, so with three or more duplicates the result is the same in any order. On equal dates
+the later row in the file counts as newer; this tie-break is an implementation choice.
+
+**Complexity:** time O(n) for n rows, assuming O(1) dict operations. Space O(u + r), where u is the
+number of unique valid emails (the dict) and r the number of rejected rows (kept in a list until
+`rejected.csv` is written).
 
 **Malformed rows (assumption):** a row with too few columns has its missing values treated as empty,
 then is validated normally. A row with too many columns is rejected, because its values can't be
