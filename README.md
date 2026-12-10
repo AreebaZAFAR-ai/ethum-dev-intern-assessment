@@ -28,3 +28,41 @@ API rate limiter (overall and per client), written in JavaScript. Details are in
 ```
 node --test task2/test.js
 ```
+
+## Task 3
+
+CSV cleaning pipeline: normalizes, validates and deduplicates `task3/contacts.csv` (Python 3, standard
+library only).
+
+**Run the pipeline** from `task3/`. It writes `clean.csv` and `rejected.csv` next to the input file:
+
+```
+cd task3
+python pipeline.py contacts.csv
+```
+
+**Run the tests**, from the repository root:
+
+```
+python -m unittest discover task3 -v
+```
+
+**Design:** one streaming pass over the rows (O(n) time). Each row is trimmed, normalized and
+validated in the order missing_email → invalid_email → invalid_date, where the first failure wins.
+Valid rows go into a dict keyed by email, so memory is O(unique valid emails). A duplicate email is
+merged: the row with the later `updated_at` wins field by field, and its empty fields are filled from
+the other row (equal dates: the later row in the file wins). That gives the same result in any order.
+
+**Malformed rows (assumption):** a row with too few columns has its missing values treated as empty,
+then is validated normally. A row with too many columns is rejected, because its values can't be
+trusted to be in the right columns. Its reason is the first check that fails, or `invalid_date` if
+none fail, since only three reason codes exist. The same `invalid_date` fallback is used for any
+unexpected error on a row, and for a line the CSV reader can't parse at all (its id is left empty).
+The pipeline always continues with the next row.
+
+**How this changes for a 5 GB file:** reading is already streamed, and rejects should be written to
+`rejected.csv` as they're found instead of kept in a list. The email → record dict may not fit in
+memory, so either (a) sort by email externally (sort chunks, write sorted runs to disk, then merge
+the runs) so duplicates sit next to each other and can be merged one group at a time, or (b) load
+rows into SQLite/DuckDB and deduplicate with SQL. To go faster, partition rows by a hash of the
+email so each worker handles its own emails in parallel.
