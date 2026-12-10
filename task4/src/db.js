@@ -79,4 +79,24 @@ function countByStatus(db) {
   return counts;
 }
 
-module.exports = { openDb, insertEvent, getEvent, getDueEvents, saveAttempt, countByStatus };
+// Most recently failed events first (used by the bonus summary endpoint).
+function getRecentFailures(db, limit) {
+  return db
+    .prepare(
+      `SELECT id, type, attempts, last_error FROM events
+       WHERE status = 'failed'
+       ORDER BY updated_at DESC
+       LIMIT ?`
+    )
+    .all(limit);
+}
+
+module.exports = {
+  openDb,
+  insertEvent,
+  getEvent,
+  getDueEvents,
+  saveAttempt,
+  countByStatus,
+  getRecentFailures,
+};

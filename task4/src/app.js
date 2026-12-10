@@ -1,7 +1,7 @@
 // HTTP routes. createApp builds the Express app but does not listen, so tests
 // can start it on a random port and server.js can start it on PORT.
 const express = require("express");
-const { insertEvent, getEvent, countByStatus } = require("./db");
+const { insertEvent, getEvent, countByStatus, getRecentFailures } = require("./db");
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,7 +25,9 @@ function validateEvent(body) {
 
 // onEventAccepted is called after a new event is stored; server.js uses it to
 // wake the worker early. It's a callback so the POST never waits on delivery.
-function createApp({ db, onEventAccepted = () => {} }) {
+// summarizeFailures(failures) -> Promise<string> calls the LLM (bonus); it is
+// null when no API key is configured. Injected so tests can mock it.
+function createApp({ db, onEventAccepted = () => {}, summarizeFailures = null }) {
   const app = express();
   app.use(express.json());
 
@@ -54,6 +56,24 @@ function createApp({ db, onEventAccepted = () => {} }) {
 
   app.get("/stats", (req, res) => {
     res.json(countByStatus(db));
+  });
+
+  // Bonus. Registered before /events/:id so the route order is obvious.
+  app.get("/events/failed/summary", async (req, res) => {
+    if (!summarizeFailures) {
+      return res.status(503).json({ error: "LLM API key not configured" });
+    }
+    const failures = getRecentFailures(db, 20);
+    if (failures.length === 0) {
+      // Nothing to summarize, so don't spend an LLM call.
+      return res.json({ count: 0, summary: "No failed events." });
+    }
+    try {
+      const summary = await summarizeFailures(failures);
+      return res.json({ count: failures.length, summary });
+    } catch (err) {
+      return res.status(502).json({ error: "LLM request failed", details: [err.message] });
+    }
   });
 
   app.get("/events/:id", (req, res) => {

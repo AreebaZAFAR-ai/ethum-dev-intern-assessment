@@ -118,6 +118,11 @@ npm test
 
 The tests use a fake `forward` function and a controllable clock, so they never call the network or wait.
 
+**Bonus: `GET /events/failed/summary`.** This sends the id, type, attempts and last error of the 20 most
+recently failed events to Groq and returns `{"count": n, "summary": "..."}`. Put `GROQ_API_KEY=...` in
+`task4/.env`, which is gitignored and never committed. Without a key it returns 503. With no failures it
+returns count 0 without calling the LLM.
+
 **Design notes:**
 
 - **The database is the queue.** Each event is a row in SQLite. A background worker checks every 500 ms
