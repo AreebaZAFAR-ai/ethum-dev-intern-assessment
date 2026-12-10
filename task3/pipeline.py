@@ -94,25 +94,52 @@ def validate_row(row):
     return record, None
 
 
+def source_key(record, name):
+    """How recent is this record's value for one field? Bigger is newer.
+
+    The key is (updated_at, position): on equal dates the row that appears
+    later in the file counts as newer. A fresh row's fields all share the
+    row's own key. A merged record mixes values from different rows, so it
+    remembers each field's key in record["sources"].
+    """
+    own_key = (record["updated_at"], record.get("position", 0))
+    return record.get("sources", {}).get(name, own_key)
+
+
 def merge(older, newer):
     """Merge two records for the same email.
 
-    The record with the later updated_at wins field by field; any empty field
-    in the winner is filled from the other. On equal dates the record that
-    appears later in the file (higher "position") wins. Because the winner is
-    chosen from the data, not from argument order, merge(a, b) == merge(b, a).
+    Each field takes the value from the most recent row where that field is
+    not empty. Recency is tracked per field (see source_key), so a value that
+    came from an old row keeps its old date even inside a merged record.
+    That makes the result the same whatever order the rows arrive in.
     """
-    older_key = (older["updated_at"], older.get("position", 0))
-    newer_key = (newer["updated_at"], newer.get("position", 0))
-    if newer_key >= older_key:
-        winner, loser = newer, older
-    else:
-        winner, loser = older, newer
+    merged = {}
+    sources = {}
+    for name in ["full_name", "email", "domain", "company"]:
+        older_key, newer_key = source_key(older, name), source_key(newer, name)
+        # Prefer the more recent value, but never let an empty value win
+        # over a non-empty one.
+        if newer[name] == "":
+            take_newer = False
+        elif older[name] == "":
+            take_newer = True
+        else:
+            take_newer = newer_key >= older_key
 
-    merged = dict(winner)  # keeps the winner's updated_at and position
-    for name in CLEAN_FIELDS:
-        if merged[name] == "":
-            merged[name] = loser[name]
+        if take_newer:
+            merged[name], sources[name] = newer[name], newer_key
+        else:
+            merged[name], sources[name] = older[name], older_key
+
+    # The record as a whole is dated by its most recent row.
+    latest_date, latest_position = max(
+        (older["updated_at"], older.get("position", 0)),
+        (newer["updated_at"], newer.get("position", 0)),
+    )
+    merged["updated_at"] = latest_date
+    merged["position"] = latest_position
+    merged["sources"] = sources
     return merged
 
 

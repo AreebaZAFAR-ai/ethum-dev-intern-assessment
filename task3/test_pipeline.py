@@ -1,3 +1,4 @@
+import itertools
 import os
 import shutil
 import tempfile
@@ -128,6 +129,61 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(merge(second, first)["full_name"], "Second")
 
 
+def merge_in_order(records):
+    """Merge records one at a time, the way run_pipeline meets them in a file."""
+    result = records[0]
+    for record in records[1:]:
+        result = merge(result, record)
+    return result
+
+
+class TestMergeThreeOrMore(unittest.TestCase):
+    """Regression tests: each field must come from the most recent row that has it."""
+
+    def setUp(self):
+        # Positions follow the dates here, so file order never decides a winner.
+        self.jan = make_record("Name A", "Old Company", date(2026, 1, 1), position=1)
+        self.feb = make_record("", "New Company", date(2026, 2, 1), position=2)
+        self.mar = make_record("Name B", "", date(2026, 3, 1), position=3)
+
+    def assert_name_b_new_company(self, merged):
+        self.assertEqual(
+            (merged["full_name"], merged["company"], merged["updated_at"]),
+            ("Name B", "New Company", date(2026, 3, 1)),
+        )
+
+    def test_three_duplicates_in_jan_mar_feb_order(self):
+        # The original bug: after Jan + Mar, "Old Company" sat inside a record
+        # dated March and wrongly beat February's "New Company".
+        self.assert_name_b_new_company(merge_in_order([self.jan, self.mar, self.feb]))
+
+    def test_three_duplicates_in_jan_feb_mar_order(self):
+        self.assert_name_b_new_company(merge_in_order([self.jan, self.feb, self.mar]))
+
+    def test_three_duplicates_give_same_result_in_every_order(self):
+        rows = [self.jan, self.feb, self.mar]
+        expected = merge_in_order(rows)
+        for order in itertools.permutations(rows):
+            self.assertEqual(merge_in_order(list(order)), expected)
+
+    def test_four_duplicates_with_different_missing_fields(self):
+        # Newest row (Apr) has no name and no company: name falls back to Mar,
+        # company to Feb (Mar has none), never to the oldest values in Jan.
+        apr = make_record("", "", date(2026, 4, 1), position=4)
+        merged = merge_in_order([apr, self.jan, self.mar, self.feb])
+        self.assertEqual(
+            (merged["full_name"], merged["company"], merged["updated_at"]),
+            ("Name B", "New Company", date(2026, 4, 1)),
+        )
+
+    def test_equal_dates_later_row_wins_each_field(self):
+        first = make_record("First", "First Co", date(2026, 1, 1), position=1)
+        second = make_record("Second", "", date(2026, 1, 1), position=2)
+        third = make_record("", "Third Co", date(2026, 1, 1), position=3)
+        merged = merge_in_order([third, first, second])
+        self.assertEqual((merged["full_name"], merged["company"]), ("Second", "Third Co"))
+
+
 class TestPipelineFiles(unittest.TestCase):
 
     def setUp(self):
@@ -148,6 +204,24 @@ class TestPipelineFiles(unittest.TestCase):
 
         self.assertEqual(self.read_output("clean.csv"), EXPECTED_CLEAN)
         self.assertEqual(self.read_output("rejected.csv"), EXPECTED_REJECTED)
+
+    def test_three_duplicates_in_a_file_merge_per_field(self):
+        # The same Jan / Mar / Feb case, end to end through the CSV reader.
+        input_path = os.path.join(self.folder, "input.csv")
+        with open(input_path, "w", encoding="utf-8", newline="") as f:
+            f.write(
+                "id,full_name,email,company,updated_at\n"
+                "1,name a,dup@x.com,Old Company,2026-01-01\n"
+                "2,name b,DUP@x.com,,2026-03-01\n"
+                "3,,dup@x.com ,New Company,2026-02-01\n"
+            )
+
+        run_pipeline(input_path)
+
+        self.assertEqual(self.read_output("clean.csv"),
+                         "full_name,email,domain,company,updated_at\n"
+                         "Name B,dup@x.com,x.com,New Company,2026-03-01\n")
+        self.assertEqual(self.read_output("rejected.csv"), "id,reason\n")
 
     def test_malformed_rows_are_rejected_and_processing_continues(self):
         input_path = os.path.join(self.folder, "input.csv")
